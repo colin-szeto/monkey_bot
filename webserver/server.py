@@ -33,6 +33,61 @@ bot = Movement()
 lock = threading.Lock()
 state = {"m1": 0, "m2": 0, "last": 0.0}
 
+# --- Camera -------------------------------------------------------------
+# One shared capture thread feeds every viewer. It runs only while at least one
+# browser is watching, and releases the camera when the last viewer leaves, so
+# followThePath.py can use the camera otherwise.
+CAMERA_INDEX = int(os.environ.get("CAMERA", 0))
+CAMERA_FRAME_DELAY = 0.07   # about 12 frames per second
+JPEG_QUALITY = 70
+cam_cond = threading.Condition()
+cam = {"viewers": 0, "frame": None, "error": None, "thread": None}
+
+
+def camera_loop():
+    try:
+        import cv2  # from the project venv; imported here so the rest of the server runs without it
+    except ImportError:
+        with cam_cond:
+            cam["error"] = "OpenCV is not installed in this Python (run from the project venv)"
+        return
+    cap = cv2.VideoCapture(CAMERA_INDEX)
+    try:
+        if not cap.isOpened():
+            with cam_cond:
+                cam["error"] = f"could not open camera {CAMERA_INDEX}"
+            return
+        while True:
+            with cam_cond:
+                if cam["viewers"] == 0:
+                    break
+            ok, frame = cap.read()
+            if not ok:
+                with cam_cond:
+                    cam["error"] = "camera read failed"
+                break
+            ok, buf = cv2.imencode(".jpg", frame, [cv2.IMWRITE_JPEG_QUALITY, JPEG_QUALITY])
+            if ok:
+                with cam_cond:
+                    cam["frame"] = buf.tobytes()
+                    cam_cond.notify_all()
+            time.sleep(CAMERA_FRAME_DELAY)
+    finally:
+        cap.release()
+        with cam_cond:
+            cam["thread"] = None
+            # Another viewer may have arrived while this thread was shutting down.
+            if cam["viewers"] > 0 and cam["error"] is None:
+                start_camera_locked()
+            cam_cond.notify_all()
+
+
+def start_camera_locked():
+    # Call with cam_cond held.
+    cam["error"] = None
+    cam["thread"] = threading.Thread(target=camera_loop, daemon=True)
+    cam["thread"].start()
+
 
 def clamp(value):
     try:
@@ -63,10 +118,51 @@ def watchdog():
 
 class Handler(SimpleHTTPRequestHandler):
     def do_GET(self):
-        # Only the two pages are public; do not serve server.py or other files.
-        if self.path.split("?")[0] not in ALLOWED_PAGES:
+        path = self.path.split("?")[0]
+        if path == "/camera.mjpg":
+            return self.serve_camera()
+        # Only the pages listed above are public; do not serve server.py or other files.
+        if path not in ALLOWED_PAGES:
             return self.send_json(404, {"error": "not found"})
         super().do_GET()
+
+    def serve_camera(self):
+        with cam_cond:
+            cam["viewers"] += 1
+            if cam["thread"] is None:
+                start_camera_locked()
+        try:
+            with cam_cond:
+                cam_cond.wait_for(lambda: cam["frame"] is not None or cam["error"], timeout=5)
+                first, error = cam["frame"], cam["error"]
+            if first is None:
+                return self.send_json(503, {"error": error or "camera did not start"})
+
+            self.send_response(200)
+            self.send_header("Content-Type", "multipart/x-mixed-replace; boundary=frame")
+            self.send_header("Cache-Control", "no-cache")
+            self.end_headers()
+
+            last = None
+            while True:
+                with cam_cond:
+                    cam_cond.wait_for(lambda: cam["frame"] is not last or cam["error"], timeout=2)
+                    frame, error = cam["frame"], cam["error"]
+                if error:
+                    break
+                if frame is None or frame is last:
+                    continue
+                self.wfile.write(
+                    b"--frame\r\nContent-Type: image/jpeg\r\nContent-Length: "
+                    + str(len(frame)).encode() + b"\r\n\r\n" + frame + b"\r\n"
+                )
+                last = frame
+        except (BrokenPipeError, ConnectionResetError):
+            pass  # the viewer closed the page
+        finally:
+            with cam_cond:
+                cam["viewers"] -= 1
+                cam_cond.notify_all()
 
     def do_POST(self):
         if self.path == "/api/drive":

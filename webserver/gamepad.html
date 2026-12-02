@@ -59,6 +59,12 @@
       <div class="row"><span class="label">Motor 2 (left stick Y)</span><span id="m2" class="value">0</span></div>
     </div>
 
+    <div class="card">
+      <div class="row"><span class="label">Live camera</span><span id="camstatus" class="status">connecting…</span></div>
+      <img id="cam" src="/camera.mjpg" alt="Live camera feed"
+           style="width:100%;border-radius:8px;display:block;background:#000;margin-top:8px;min-height:120px">
+    </div>
+
     <button id="stop">STOP (or press A)</button>
 
     <div class="card help" style="margin-top:16px">
@@ -145,6 +151,11 @@
     el.stop.addEventListener('pointerdown', () => { stopHeld = true; post('/api/stop').catch(() => {}); });
     el.stop.addEventListener('pointerup', () => { stopHeld = false; });
     el.stop.addEventListener('pointerleave', () => { stopHeld = false; });
+
+    const cam = document.getElementById('cam');
+    const camStatus = document.getElementById('camstatus');
+    cam.addEventListener('load', () => { camStatus.textContent = 'live'; camStatus.className = 'status ok'; });
+    cam.addEventListener('error', () => { camStatus.textContent = 'unavailable'; camStatus.className = 'status bad'; });
 
     window.addEventListener('gamepadconnected', () => { /* picked up on the next tick */ });
     setInterval(tick, TICK_MS);
