@@ -1,0 +1,127 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Monkey Bot</title>
+  <style>
+    :root {
+      --bg: #f6f7f9;
+      --card: #ffffff;
+      --text: #1d2330;
+      --muted: #5b6475;
+      --accent: #2f6fdb;
+      --border: #dde1e8;
+    }
+    @media (prefers-color-scheme: dark) {
+      :root:not([data-theme="light"]) {
+        --bg: #12151c;
+        --card: #1b2030;
+        --text: #e7eaf0;
+        --muted: #9aa3b5;
+        --accent: #7aa7ff;
+        --border: #2a3142;
+      }
+    }
+    :root[data-theme="dark"] {
+      --bg: #12151c;
+      --card: #1b2030;
+      --text: #e7eaf0;
+      --muted: #9aa3b5;
+      --accent: #7aa7ff;
+      --border: #2a3142;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      background: var(--bg);
+      color: var(--text);
+      font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+      line-height: 1.55;
+    }
+    main {
+      max-width: 860px;
+      margin: 0 auto;
+      padding: 48px 16px 64px;
+    }
+    header h1 { margin: 0 0 8px; font-size: 2.4rem; }
+    header p { margin: 0; color: var(--muted); font-size: 1.1rem; }
+    h2 { margin: 40px 0 12px; font-size: 1.4rem; }
+    .grid {
+      display: grid;
+      gap: 16px;
+      grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+    }
+    .card {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 18px 20px;
+    }
+    .card h3 { margin: 0 0 6px; font-size: 1.05rem; }
+    .card p { margin: 0; color: var(--muted); font-size: 0.95rem; }
+    code {
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      font-size: 0.9em;
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 4px;
+      padding: 1px 5px;
+    }
+    a { color: var(--accent); }
+    ul.links { list-style: none; padding: 0; margin: 0; }
+    ul.links li { margin: 8px 0; }
+    footer {
+      margin-top: 48px;
+      color: var(--muted);
+      font-size: 0.9rem;
+      border-top: 1px solid var(--border);
+      padding-top: 16px;
+    }
+  </style>
+</head>
+<body>
+  <main>
+    <header>
+      <h1>Monkey Bot</h1>
+      <p>A two-motor robot driven by a Raspberry Pi and an Arduino motor controller.</p>
+    </header>
+
+    <h2>What it does</h2>
+    <div class="grid">
+      <div class="card">
+        <h3>Manual control</h3>
+        <p>Drive with a Logitech F310 gamepad. Sticks set each motor's speed and direction.</p>
+      </div>
+      <div class="card">
+        <h3>Autonomous path</h3>
+        <p>The camera finds red and blue markers and steers to keep their midpoint centred.</p>
+      </div>
+      <div class="card">
+        <h3>Hardware test</h3>
+        <p>A quick routine that drives forward, stops, and spins to confirm wiring and direction.</p>
+      </div>
+      <div class="card">
+        <h3>Colour tuning</h3>
+        <p>An HSV picker shows colour values for clicked points, for tuning the marker thresholds.</p>
+      </div>
+    </div>
+
+    <h2>Guides</h2>
+    <ul class="links">
+      <li><a href="https://docs.google.com/document/d/1rAqYy_Hbyt91NQdsyiIdc2HpsDl63-w1-0pjRwaanog/edit?tab=t.0">Software guide</a></li>
+      <li><a href="https://docs.google.com/presentation/d/1cuNobz678yLq0ZGOavXBjCEFVs3JI8tuQ7nYSeA9rMw/edit?slide=id.p#slide=id.p">Hardware guide</a></li>
+    </ul>
+
+    <h2>Scripts</h2>
+    <div class="grid">
+      <div class="card"><h3><code>gamepad.py</code></h3><p>Manual gamepad control.</p></div>
+      <div class="card"><h3><code>followThePath.py</code></h3><p>Autonomous marker following.</p></div>
+      <div class="card"><h3><code>motorTest.py</code></h3><p>Hardware smoke test.</p></div>
+      <div class="card"><h3><code>hsvPicker.py</code></h3><p>Colour threshold helper.</p></div>
+    </div>
+
+    <footer>Monkey Bot project · <a href="https://github.com/colin-szeto/monkey_bot">source on GitHub</a></footer>
+  </main>
+</body>
+</html>
