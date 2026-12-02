@@ -50,5 +50,5 @@ class Movement():
         self.send_to_arduino(0,0, delay=time)
 
     def close(self):
-        arduino.close()
+        self.arduino.close()
         print("Serial closed.")

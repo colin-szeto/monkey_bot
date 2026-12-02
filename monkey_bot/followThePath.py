@@ -75,10 +75,10 @@ while True:
         else: 
             monkey_bot.surge(0.25,False)
     else: 
-        if red_x:
+        if red_x is not None:
             monkey_bot.yaw(0.15,False)
-        else: 
-            if blue_x:
+        else:
+            if blue_x is not None:
                 monkey_bot.yaw(-0.15,False)
 
 
