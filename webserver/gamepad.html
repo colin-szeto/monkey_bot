@@ -1,0 +1,153 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Monkey Bot Gamepad</title>
+  <style>
+    :root {
+      --bg: #f6f7f9; --card: #ffffff; --text: #1d2330; --muted: #5b6475;
+      --accent: #2f6fdb; --border: #dde1e8; --danger: #c62828;
+    }
+    @media (prefers-color-scheme: dark) {
+      :root:not([data-theme="light"]) {
+        --bg: #12151c; --card: #1b2030; --text: #e7eaf0; --muted: #9aa3b5;
+        --accent: #7aa7ff; --border: #2a3142; --danger: #ff6b6b;
+      }
+    }
+    :root[data-theme="dark"] {
+      --bg: #12151c; --card: #1b2030; --text: #e7eaf0; --muted: #9aa3b5;
+      --accent: #7aa7ff; --border: #2a3142; --danger: #ff6b6b;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0; background: var(--bg); color: var(--text);
+      font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+      line-height: 1.5;
+    }
+    main { max-width: 640px; margin: 0 auto; padding: 32px 16px 48px; }
+    h1 { margin: 0 0 4px; font-size: 1.9rem; }
+    .sub { color: var(--muted); margin: 0 0 24px; }
+    .card {
+      background: var(--card); border: 1px solid var(--border);
+      border-radius: 10px; padding: 16px 18px; margin-bottom: 16px;
+    }
+    .row { display: flex; justify-content: space-between; gap: 12px; padding: 6px 0; }
+    .label { color: var(--muted); }
+    .value { font-family: ui-monospace, Menlo, Consolas, monospace; font-size: 1.2rem; }
+    .status { font-weight: 600; }
+    .ok { color: var(--accent); }
+    .bad { color: var(--danger); }
+    button#stop {
+      width: 100%; padding: 16px; font-size: 1.2rem; font-weight: 700;
+      border: none; border-radius: 10px; background: var(--danger); color: #fff;
+      cursor: pointer;
+    }
+    .help { color: var(--muted); font-size: 0.95rem; }
+    a { color: var(--accent); }
+  </style>
+</head>
+<body>
+  <main>
+    <h1>Gamepad Control</h1>
+    <p class="sub">Drive Monkey Bot with a controller connected to this computer.</p>
+
+    <div class="card">
+      <div class="row"><span class="label">Controller</span><span id="pad" class="status bad">not detected</span></div>
+      <div class="row"><span class="label">Robot link</span><span id="link" class="status">starting…</span></div>
+      <div class="row"><span class="label">Motor 1 (right stick Y)</span><span id="m1" class="value">0</span></div>
+      <div class="row"><span class="label">Motor 2 (left stick Y)</span><span id="m2" class="value">0</span></div>
+    </div>
+
+    <button id="stop">STOP (or press A)</button>
+
+    <div class="card help" style="margin-top:16px">
+      <p>If the controller shows "not detected", press any button on it once. Browsers only report controllers after a button press.</p>
+      <p>Pressing A or this button stops the motors. The robot also stops on its own if this page stops sending commands for half a second, for example when you close the tab.</p>
+      <p><a href="index.html">Back to landing page</a></p>
+    </div>
+  </main>
+
+  <script>
+    const DEADZONE = 0.12;   // same as gamepad.py (4000 / 32768)
+    const TICK_MS = 50;      // about 20 commands per second
+    const el = {
+      pad: document.getElementById('pad'),
+      link: document.getElementById('link'),
+      m1: document.getElementById('m1'),
+      m2: document.getElementById('m2'),
+      stop: document.getElementById('stop'),
+    };
+    let busy = false;
+    let stopHeld = false;
+
+    function shape(axis) {
+      if (Math.abs(axis) < DEADZONE) return 0;
+      return Math.trunc(-axis * 255);   // pushing a stick up is negative on the browser axis
+    }
+
+    function findPad() {
+      const pads = navigator.getGamepads ? navigator.getGamepads() : [];
+      for (const p of pads) if (p && p.connected) return p;
+      return null;
+    }
+
+    async function post(path, body) {
+      const res = await fetch(path, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body || {}),
+      });
+      if (!res.ok) throw new Error('HTTP ' + res.status);
+      return res.json();
+    }
+
+    function setLink(ok, text) {
+      el.link.textContent = text;
+      el.link.className = 'status ' + (ok ? 'ok' : 'bad');
+    }
+
+    async function tick() {
+      const pad = findPad();
+      let m1 = 0, m2 = 0, aPressed = false;
+
+      if (pad) {
+        el.pad.textContent = 'connected';
+        el.pad.className = 'status ok';
+        m1 = shape(pad.axes[3]);     // right stick Y -> motor 1
+        m2 = shape(pad.axes[1]);     // left stick Y -> motor 2
+        aPressed = !!(pad.buttons[0] && pad.buttons[0].pressed);
+      } else {
+        el.pad.textContent = 'not detected';
+        el.pad.className = 'status bad';
+      }
+
+      // Holding A, or the on-screen STOP, forces both motors to zero.
+      if (aPressed || stopHeld) { m1 = 0; m2 = 0; }
+
+      el.m1.textContent = m1;
+      el.m2.textContent = m2;
+
+      // Send a command every tick, even when unchanged: the server's watchdog
+      // stops the robot if commands stop arriving.
+      if (busy) return;
+      busy = true;
+      try {
+        await post('/api/drive', { m1, m2 });
+        setLink(true, 'connected');
+      } catch (err) {
+        setLink(false, 'error: ' + err.message);
+      } finally {
+        busy = false;
+      }
+    }
+
+    el.stop.addEventListener('pointerdown', () => { stopHeld = true; post('/api/stop').catch(() => {}); });
+    el.stop.addEventListener('pointerup', () => { stopHeld = false; });
+    el.stop.addEventListener('pointerleave', () => { stopHeld = false; });
+
+    window.addEventListener('gamepadconnected', () => { /* picked up on the next tick */ });
+    setInterval(tick, TICK_MS);
+  </script>
+</body>
+</html>
