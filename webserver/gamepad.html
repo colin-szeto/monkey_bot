@@ -45,6 +45,8 @@
     }
     .help { color: var(--muted); font-size: 0.95rem; }
     a { color: var(--accent); }
+    .setting { display: block; padding: 6px 0; cursor: pointer; }
+    .setting input { margin-right: 8px; transform: scale(1.2); }
   </style>
 </head>
 <body>
@@ -55,14 +57,21 @@
     <div class="card">
       <div class="row"><span class="label">Controller</span><span id="pad" class="status bad">not detected</span></div>
       <div class="row"><span class="label">Robot link</span><span id="link" class="status">starting…</span></div>
-      <div class="row"><span class="label">Motor 1 (right stick Y)</span><span id="m1" class="value">0</span></div>
-      <div class="row"><span class="label">Motor 2 (left stick Y)</span><span id="m2" class="value">0</span></div>
+      <div class="row"><span id="m1label" class="label">Motor 1</span><span id="m1" class="value">0</span></div>
+      <div class="row"><span id="m2label" class="label">Motor 2</span><span id="m2" class="value">0</span></div>
     </div>
 
     <div class="card">
       <div class="row"><span class="label">Live camera</span><span id="camstatus" class="status">connecting…</span></div>
       <img id="cam" src="/camera.mjpg" alt="Live camera feed"
            style="width:100%;border-radius:8px;display:block;background:#000;margin-top:8px;min-height:120px">
+    </div>
+
+    <div class="card">
+      <div class="row"><span class="label">Controls (saved in this browser)</span></div>
+      <label class="setting"><input type="checkbox" id="swap"> Swap sticks (left stick drives motor 1)</label>
+      <label class="setting"><input type="checkbox" id="rev1"> Reverse motor 1 direction</label>
+      <label class="setting"><input type="checkbox" id="rev2"> Reverse motor 2 direction</label>
     </div>
 
     <button id="stop">STOP (or press A)</button>
@@ -82,10 +91,38 @@
       link: document.getElementById('link'),
       m1: document.getElementById('m1'),
       m2: document.getElementById('m2'),
+      m1label: document.getElementById('m1label'),
+      m2label: document.getElementById('m2label'),
+      swap: document.getElementById('swap'),
+      rev1: document.getElementById('rev1'),
+      rev2: document.getElementById('rev2'),
       stop: document.getElementById('stop'),
     };
     let busy = false;
     let stopHeld = false;
+
+    // Control settings, kept in this browser only (the robot is not changed).
+    const SETTINGS_KEY = 'monkeyBotControls';
+    const settings = { swap: false, rev1: false, rev2: false };
+    try {
+      Object.assign(settings, JSON.parse(localStorage.getItem(SETTINGS_KEY) || '{}'));
+    } catch (e) { /* storage unavailable or corrupt; use defaults */ }
+
+    function applySettings() {
+      el.swap.checked = !!settings.swap;
+      el.rev1.checked = !!settings.rev1;
+      el.rev2.checked = !!settings.rev2;
+      el.m1label.textContent = (settings.swap ? 'Motor 1 (left stick Y)' : 'Motor 1 (right stick Y)')
+        + (settings.rev1 ? ', reversed' : '');
+      el.m2label.textContent = (settings.swap ? 'Motor 2 (right stick Y)' : 'Motor 2 (left stick Y)')
+        + (settings.rev2 ? ', reversed' : '');
+      try { localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings)); } catch (e) { /* ignore */ }
+    }
+
+    el.swap.addEventListener('change', () => { settings.swap = el.swap.checked; applySettings(); });
+    el.rev1.addEventListener('change', () => { settings.rev1 = el.rev1.checked; applySettings(); });
+    el.rev2.addEventListener('change', () => { settings.rev2 = el.rev2.checked; applySettings(); });
+    applySettings();
 
     function shape(axis) {
       if (Math.abs(axis) < DEADZONE) return 0;
@@ -120,8 +157,12 @@
       if (pad) {
         el.pad.textContent = 'connected';
         el.pad.className = 'status ok';
-        m1 = shape(pad.axes[3]);     // right stick Y -> motor 1
-        m2 = shape(pad.axes[1]);     // left stick Y -> motor 2
+        const right = shape(pad.axes[3]);   // right stick Y
+        const left = shape(pad.axes[1]);    // left stick Y
+        m1 = settings.swap ? left : right;  // default: right stick -> motor 1
+        m2 = settings.swap ? right : left;  // default: left stick -> motor 2
+        if (settings.rev1) m1 = -m1;
+        if (settings.rev2) m2 = -m2;
         aPressed = !!(pad.buttons[0] && pad.buttons[0].pressed);
       } else {
         el.pad.textContent = 'not detected';
