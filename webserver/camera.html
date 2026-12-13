@@ -54,8 +54,18 @@
 
     <div class="card">
       <div class="row"><span class="label">Live camera</span><span id="camstatus" class="status">connecting…</span></div>
-      <img id="cam" src="/camera.mjpg" alt="Live camera feed"
-           style="width:100%;border-radius:8px;display:block;background:#000;margin-top:8px;min-height:120px">
+      <img id="cam" src="/camera.mjpg" alt="Live camera feed" title="Click to set a waypoint"
+           style="width:100%;border-radius:8px;display:block;background:#000;margin-top:8px;min-height:120px;cursor:crosshair">
+      <p class="help" style="margin:8px 0 0">Click the video to set a waypoint for the robot. Distortion correction must be on.</p>
+    </div>
+
+    <div class="card">
+      <div class="row"><span class="label">Navigation</span><span id="nav-state" class="status">no waypoint</span></div>
+      <div class="row"><span class="label">Robot seen</span><span id="nav-pose" class="status">—</span></div>
+      <div class="row"><span class="label">Distance / turn</span><span id="nav-error" class="status">—</span></div>
+      <div class="buttons">
+        <button id="btn-nav-clear" type="button">Clear waypoint</button>
+      </div>
     </div>
 
     <div class="card">
@@ -84,6 +94,18 @@
       </div>
     </div>
 
+    <div class="card">
+      <div class="row"><span class="label">Robot front arrow (degrees, clockwise)</span><span id="arrow-current" class="status">—</span></div>
+      <div class="buttons">
+        <button id="btn-arrow-minus" type="button">−15°</button>
+        <input id="arrow-deg" type="number" min="-360" max="360" step="1" value="90"
+               style="flex:1;padding:10px;font-size:1rem;border-radius:8px;border:1px solid var(--border);background:var(--card);color:var(--text)">
+        <button id="btn-arrow-plus" type="button">+15°</button>
+        <button id="btn-arrow-set" type="button">Set</button>
+      </div>
+      <p class="help" style="margin:8px 0 0">The arrow starts from the marker's top edge. 90 turns it to point to the robot's front.</p>
+    </div>
+
     <div class="card help">
       <p>If the feed shows "unavailable", check that the camera is plugged in and that OpenCV is installed in the Python running the server.</p>
       <p><a href="index.html">Back to landing page</a></p>
@@ -104,6 +126,8 @@
     const calibNote = document.getElementById('calib-note');
     const arucoInput = document.getElementById('aruco-mm');
     const arucoCurrent = document.getElementById('aruco-current');
+    const arrowInput = document.getElementById('arrow-deg');
+    const arrowCurrent = document.getElementById('arrow-current');
     let settings = null;
 
     function show(s) {
@@ -116,6 +140,8 @@
       calibNote.textContent = s.calibrated ? '' : 'No calibration file yet, so there is nothing to correct. Run camera_calibration.py solve.';
       arucoCurrent.textContent = s.aruco_mm + ' mm';
       if (document.activeElement !== arucoInput) arucoInput.value = s.aruco_mm;
+      arrowCurrent.textContent = s.arrow_deg + '°';
+      if (document.activeElement !== arrowInput) arrowInput.value = s.arrow_deg;
     }
 
     async function update(change, label) {
@@ -141,6 +167,69 @@
     document.getElementById('btn-aruco-mm').addEventListener('click', () => {
       update({ aruco_mm: Number(arucoInput.value) });
     });
+    document.getElementById('btn-arrow-set').addEventListener('click', () => {
+      update({ arrow_deg: Number(arrowInput.value) });
+    });
+    document.getElementById('btn-arrow-minus').addEventListener('click', () => {
+      update({ arrow_deg: (settings.arrow_deg - 15 + 360) % 360 });
+    });
+    document.getElementById('btn-arrow-plus').addEventListener('click', () => {
+      update({ arrow_deg: (settings.arrow_deg + 15) % 360 });
+    });
+
+    // Clicks on the video become waypoints, in undistorted view pixels.
+    const camImg = document.getElementById('cam');
+    camImg.addEventListener('click', async (e) => {
+      const size = settings && settings.image_size;
+      if (!size) { modeLabel.textContent = 'calibration needed for waypoints'; return; }
+      const rect = camImg.getBoundingClientRect();
+      const x = (e.clientX - rect.left) * (size[0] / rect.width);
+      const y = (e.clientY - rect.top) * (size[1] / rect.height);
+      try {
+        const res = await fetch('/api/waypoint', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ x, y }),
+        });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.error || ('HTTP ' + res.status));
+        navState.textContent = `waypoint at ${Math.round(x)}, ${Math.round(y)}`;
+      } catch (err) {
+        navState.textContent = 'error: ' + err.message;
+      }
+    });
+
+    const navState = document.getElementById('nav-state');
+    const navPose = document.getElementById('nav-pose');
+    const navError = document.getElementById('nav-error');
+    document.getElementById('btn-nav-clear').addEventListener('click', async () => {
+      await fetch('/api/nav/clear', { method: 'POST' });
+      navState.textContent = 'no waypoint';
+    });
+
+    async function pollNav() {
+      try {
+        const d = await (await fetch('/api/nav')).json();
+        if (d.waypoint) {
+          navState.textContent = `waypoint at ${Math.round(d.waypoint[0])}, ${Math.round(d.waypoint[1])}`;
+        } else {
+          navState.textContent = 'no waypoint';
+        }
+        if (d.pose) {
+          navPose.textContent = `yes (${d.pose.age_ms} ms old)`;
+          navPose.className = 'status ' + (d.pose.age_ms < 500 ? 'ok' : 'bad');
+        } else {
+          navPose.textContent = 'no';
+          navPose.className = 'status bad';
+        }
+        navError.textContent = d.error
+          ? `${d.error.distance_px} px / ${d.error.heading_deg}°`
+          : '—';
+      } catch (err) {
+        navPose.textContent = 'unavailable';
+      }
+    }
+    setInterval(pollNav, 500);
 
     fetch('/api/settings').then(r => r.json()).then(show)
       .catch(() => { modeLabel.textContent = 'unknown'; });
