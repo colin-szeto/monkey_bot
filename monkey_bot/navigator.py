@@ -34,7 +34,8 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 
 # --- Settings -------------------------------------------------------------
 CAMERA_URL = os.environ.get("CAMERA_URL", "http://192.168.0.127:8000")
-POLL_S = 0.07            # seconds between polls (about 14 per second)
+POLL_S = 0.2             # seconds between polls of the ceiling Pi (5 per second)
+RESEND_S = 0.5           # resend the same motor command this often, to keep it fresh
 REQUEST_TIMEOUT_S = 1.0  # a slow or missing server counts as no data (Wi-Fi can pause briefly)
 MAX_AGE_MS = 400         # older pose than this means the robot can't see its own position
 ARRIVE_PX = 30           # stop when within this many pixels of the waypoint
@@ -115,6 +116,8 @@ def main():
 
     print(f"Reading the ceiling Pi at {CAMERA_URL}", flush=True)
     last = None
+    sent = (0, 0)        # the last motor command actually sent
+    sent_at = time.monotonic()
     try:
         send(0, 0)
         while True:
@@ -126,7 +129,12 @@ def main():
             if (m1, m2, reason) != last:
                 print(f"{m1:5d} {m2:5d}  {reason}", flush=True)
                 last = (m1, m2, reason)
-            send(m1, m2)
+            # Only send when the command changes, or resend it every RESEND_S seconds.
+            # The Arduino keeps running the last command, so this avoids flooding its serial input.
+            now = time.monotonic()
+            if (m1, m2) != sent or now - sent_at >= RESEND_S:
+                send(m1, m2)
+                sent, sent_at = (m1, m2), now
             time.sleep(POLL_S)
     except KeyboardInterrupt:
         print("\nStopping.", flush=True)
