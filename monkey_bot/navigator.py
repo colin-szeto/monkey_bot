@@ -34,7 +34,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 
 # --- Settings -------------------------------------------------------------
 CAMERA_URL = os.environ.get("CAMERA_URL", "http://192.168.0.127:8000")
-POLL_S = 0.2             # seconds between polls of the ceiling Pi (5 per second)
+POLL_S = 0.05            # seconds between polls of the ceiling Pi (20 per second; motor commands are still rate-limited)
 RESEND_S = 0.5           # resend the same motor command this often, to keep it fresh
 REQUEST_TIMEOUT_S = 1.0  # a slow or missing server counts as no data (Wi-Fi can pause briefly)
 MAX_AGE_MS = 400         # older pose than this means the robot can't see its own position
