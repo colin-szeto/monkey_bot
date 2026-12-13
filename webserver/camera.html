@@ -1,0 +1,149 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Monkey Bot Camera</title>
+  <style>
+    :root {
+      --bg: #f6f7f9; --card: #ffffff; --text: #1d2330; --muted: #5b6475;
+      --accent: #2f6fdb; --border: #dde1e8; --danger: #c62828;
+    }
+    @media (prefers-color-scheme: dark) {
+      :root:not([data-theme="light"]) {
+        --bg: #12151c; --card: #1b2030; --text: #e7eaf0; --muted: #9aa3b5;
+        --accent: #7aa7ff; --border: #2a3142; --danger: #ff6b6b;
+      }
+    }
+    :root[data-theme="dark"] {
+      --bg: #12151c; --card: #1b2030; --text: #e7eaf0; --muted: #9aa3b5;
+      --accent: #7aa7ff; --border: #2a3142; --danger: #ff6b6b;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0; background: var(--bg); color: var(--text);
+      font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+      line-height: 1.5;
+    }
+    main { max-width: 640px; margin: 0 auto; padding: 32px 16px 48px; }
+    h1 { margin: 0 0 4px; font-size: 1.9rem; }
+    .sub { color: var(--muted); margin: 0 0 24px; }
+    .card {
+      background: var(--card); border: 1px solid var(--border);
+      border-radius: 10px; padding: 16px 18px; margin-bottom: 16px;
+    }
+    .row { display: flex; justify-content: space-between; gap: 12px; padding: 6px 0; }
+    .label { color: var(--muted); }
+    .status { font-weight: 600; }
+    .ok { color: var(--accent); }
+    .bad { color: var(--danger); }
+    .help { color: var(--muted); font-size: 0.95rem; }
+    a { color: var(--accent); }
+    .buttons { display: flex; gap: 10px; flex-wrap: wrap; margin-top: 10px; }
+    .buttons button {
+      flex: 1; padding: 12px; font-size: 1rem; border-radius: 8px; cursor: pointer;
+      background: var(--card); color: var(--text); border: 1px solid var(--border);
+    }
+    .buttons button.active { background: var(--accent); color: #fff; border-color: var(--accent); }
+  </style>
+</head>
+<body>
+  <main>
+    <h1>Live Camera</h1>
+    <p class="sub">Camera view from Monkey Bot.</p>
+
+    <div class="card">
+      <div class="row"><span class="label">Live camera</span><span id="camstatus" class="status">connecting…</span></div>
+      <img id="cam" src="/camera.mjpg" alt="Live camera feed"
+           style="width:100%;border-radius:8px;display:block;background:#000;margin-top:8px;min-height:120px">
+    </div>
+
+    <div class="card">
+      <div class="row"><span class="label">Detector overlay</span><span id="mode" class="status">loading…</span></div>
+      <div class="buttons">
+        <button id="btn-none" type="button" data-mode="none">No overlay</button>
+        <button id="btn-checkerboard" type="button" data-mode="checkerboard">Checkerboard detector</button>
+        <button id="btn-aruco" type="button" data-mode="aruco">ArUco 7x7 ID 0</button>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="row"><span class="label">Distortion correction</span><span id="undistort" class="status">loading…</span></div>
+      <div class="buttons">
+        <button id="btn-undistort" type="button">Toggle distortion correction</button>
+      </div>
+      <p id="calib-note" class="help" style="margin:8px 0 0"></p>
+    </div>
+
+    <div class="card">
+      <div class="row"><span class="label">ArUco marker size (mm)</span><span id="aruco-current" class="status">—</span></div>
+      <div class="buttons">
+        <input id="aruco-mm" type="number" min="20" max="5000" step="1" value="365"
+               style="flex:1;padding:10px;font-size:1rem;border-radius:8px;border:1px solid var(--border);background:var(--card);color:var(--text)">
+        <button id="btn-aruco-mm" type="button">Set size</button>
+      </div>
+    </div>
+
+    <div class="card help">
+      <p>If the feed shows "unavailable", check that the camera is plugged in and that OpenCV is installed in the Python running the server.</p>
+      <p><a href="index.html">Back to landing page</a></p>
+    </div>
+  </main>
+
+  <script>
+    const cam = document.getElementById('cam');
+    const camStatus = document.getElementById('camstatus');
+    cam.addEventListener('load', () => { camStatus.textContent = 'live'; camStatus.className = 'status ok'; });
+    cam.addEventListener('error', () => { camStatus.textContent = 'unavailable'; camStatus.className = 'status bad'; });
+
+    const modeLabel = document.getElementById('mode');
+    const modeNames = { none: 'No overlay', checkerboard: 'Checkerboard detector', aruco: 'ArUco 7x7 ID 0' };
+    const modeButtons = Array.from(document.querySelectorAll('button[data-mode]'));
+    const undistortLabel = document.getElementById('undistort');
+    const undistortBtn = document.getElementById('btn-undistort');
+    const calibNote = document.getElementById('calib-note');
+    const arucoInput = document.getElementById('aruco-mm');
+    const arucoCurrent = document.getElementById('aruco-current');
+    let settings = null;
+
+    function show(s) {
+      settings = s;
+      for (const btn of modeButtons) btn.classList.toggle('active', btn.dataset.mode === s.mode);
+      modeLabel.textContent = modeNames[s.mode] || s.mode;
+      undistortLabel.textContent = s.undistort ? 'on' : 'off';
+      undistortLabel.className = 'status ' + (s.undistort ? 'ok' : '');
+      undistortBtn.classList.toggle('active', s.undistort);
+      calibNote.textContent = s.calibrated ? '' : 'No calibration file yet, so there is nothing to correct. Run camera_calibration.py solve.';
+      arucoCurrent.textContent = s.aruco_mm + ' mm';
+      if (document.activeElement !== arucoInput) arucoInput.value = s.aruco_mm;
+    }
+
+    async function update(change, label) {
+      modeLabel.textContent = label || 'saving…';
+      try {
+        const res = await fetch('/api/settings', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(change),
+        });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.error || ('HTTP ' + res.status));
+        show({ ...settings, ...data });
+      } catch (err) {
+        modeLabel.textContent = 'error: ' + err.message;
+      }
+    }
+
+    for (const btn of modeButtons) {
+      btn.addEventListener('click', () => update({ mode: btn.dataset.mode }));
+    }
+    undistortBtn.addEventListener('click', () => update({ undistort: !settings.undistort }));
+    document.getElementById('btn-aruco-mm').addEventListener('click', () => {
+      update({ aruco_mm: Number(arucoInput.value) });
+    });
+
+    fetch('/api/settings').then(r => r.json()).then(show)
+      .catch(() => { modeLabel.textContent = 'unknown'; });
+  </script>
+</body>
+</html>
