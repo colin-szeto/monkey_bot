@@ -3,9 +3,10 @@
 Find the robot's position from the ceiling ArUco marker.
 
 - Uses the fisheye calibration in camera_calibration.npz (run camera_calibration.py first).
-- Marker: DICT_7X7_50, ID 0, 365 mm square, mounted on the ceiling (set MARKER_MM to the printed size).
-- Prints where the camera is relative to the marker centre, and the distance
-  from the camera down to the marker plane.
+- Marker: DICT_7X7_50, ID 0, 365 mm square, mounted on the robot (set MARKER_MM to the printed size).
+- The camera is on the ceiling looking down; the marker is on the robot.
+- Prints where the robot is relative to the camera's centre, its distance,
+  and its heading (the direction of the robot's front in the image).
 
 Usage:
     python3 ceilingPose.py              # live from the camera, prints about 2 times a second
@@ -54,26 +55,37 @@ def find_marker_corners(frame, detector):
 
 
 def pose_from_corners(marker_corners, K, D, marker_mm=MARKER_MM):
-    """Return (camera_position_mm_in_marker_frame, drop_distance_mm) or None."""
+    """Robot pose from the marker on the robot, seen by the ceiling camera.
+
+    Returns (position_mm, distance_mm, heading_deg) or None:
+    - position_mm: marker centre (robot) x, y, z in the camera frame; x and y are the offset
+      from the camera's optical centre, z is the height below the camera.
+    - distance_mm: straight-line distance from the camera to the marker.
+    - heading_deg: direction of the robot's front (the marker's top edge) in the image.
+      0 means the front points to the top of the image; positive turns clockwise.
+    """
     # Remove the fisheye distortion from the corner positions only.
     pts = marker_corners.reshape(-1, 1, 2).astype(np.float64)
     undistorted = cv2.fisheye.undistortPoints(pts, K, D, P=K)
 
     half = marker_mm / 2.0
-    # Marker corners in marker coordinates (z = 0), in ArUco order: TL, TR, BR, BL.
+    # Marker corners in marker coordinates, in ArUco order: TL, TR, BR, BL. The top edge is +y.
     obj = np.array([[-half, half, 0], [half, half, 0], [half, -half, 0], [-half, -half, 0]],
                    dtype=np.float64)
     ok, rvec, tvec = cv2.solvePnP(obj, undistorted, K, None, flags=cv2.SOLVEPNP_IPPE_SQUARE)
     if not ok:
         return None
     R, _ = cv2.Rodrigues(rvec)
-    cam_pos = (-R.T @ tvec).ravel()          # camera position in the marker frame
-    drop = abs(float(cam_pos[2]))            # distance from camera to the marker plane
-    return cam_pos, drop
+    position = tvec.ravel()                          # marker centre in the camera frame
+    distance = float(np.linalg.norm(position))
+    front = R @ np.array([0.0, 1.0, 0.0])            # robot front direction, in the camera frame
+    # Camera frame: x to the right, y down the image. Heading 0 is up the image (-y).
+    heading = float(np.degrees(np.arctan2(front[0], -front[1])))
+    return position, distance, heading
 
 
 def marker_pose(frame, detector, K, D, marker_mm=MARKER_MM):
-    """Return (camera_position_mm_in_marker_frame, drop_distance_mm) or None."""
+    """Return pose_from_corners() for the marker in the frame, or None."""
     corners = find_marker_corners(frame, detector)
     if corners is None:
         return None
@@ -83,10 +95,10 @@ def marker_pose(frame, detector, K, D, marker_mm=MARKER_MM):
 def describe(result):
     if result is None:
         return "marker not found"
-    pos, drop = result
-    x, y, _ = pos
-    return (f"camera offset from marker centre x={x:7.0f} mm y={y:7.0f} mm  "
-            f"drop to ceiling={drop:6.0f} mm ({drop / MM_PER_INCH:5.1f} in)")
+    pos, distance, heading = result
+    x, y, z = pos
+    return (f"robot offset from camera x={x:7.0f} mm y={y:7.0f} mm  "
+            f"distance={distance:6.0f} mm ({distance / MM_PER_INCH:5.1f} in)  heading={heading:6.1f} deg")
 
 
 def main():
