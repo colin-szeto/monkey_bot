@@ -226,8 +226,9 @@ def camera_loop():
                 label = "checkerboard: FOUND" if found else "checkerboard: not found"
                 cv2.putText(frame, label, (10, 30), cv2.FONT_HERSHEY_SIMPLEX, 0.9,
                             (0, 255, 0) if found else (0, 0, 255), 2)
-            elif waypoint is not None and K is not None:
-                # Navigation needs the marker even when no overlay is shown.
+
+            # Navigation needs the marker in every mode, even when no marker overlay is shown.
+            if nav_corners is None and waypoint is not None and K is not None:
                 nav_corners = find_marker_corners(cv2, frame, aruco_detector)
 
             # Robot pose for navigation, in undistorted pixels (the same space as the clicks).
