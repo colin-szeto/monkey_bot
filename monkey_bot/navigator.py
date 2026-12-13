@@ -35,7 +35,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 # --- Settings -------------------------------------------------------------
 CAMERA_URL = os.environ.get("CAMERA_URL", "http://192.168.0.127:8000")
 POLL_S = 0.07            # seconds between polls (about 14 per second)
-REQUEST_TIMEOUT_S = 0.5  # a slow or missing server counts as no data
+REQUEST_TIMEOUT_S = 1.0  # a slow or missing server counts as no data (Wi-Fi can pause briefly)
 MAX_AGE_MS = 400         # older pose than this means the robot can't see its own position
 ARRIVE_PX = 30           # stop when within this many pixels of the waypoint
 HEADING_TOL_DEG = 12     # turn in place until within this heading error
@@ -47,12 +47,14 @@ STEER_GAIN = 0.8         # wheel difference per degree of heading error
 
 
 def fetch_nav():
-    """Return the /api/nav JSON, or None if the server can't be reached."""
+    """Return (nav JSON, None), or (None, problem) if the ceiling Pi can't be read."""
     try:
         with urllib.request.urlopen(CAMERA_URL + "/api/nav", timeout=REQUEST_TIMEOUT_S) as resp:
-            return json.loads(resp.read())
-    except (OSError, ValueError):
-        return None
+            return json.loads(resp.read()), None
+    except urllib.error.HTTPError as err:
+        return None, f"HTTP {err.code} from {CAMERA_URL}"
+    except (OSError, ValueError) as err:
+        return None, f"{type(err).__name__}: {err}"
 
 
 def decide(nav):
@@ -111,11 +113,16 @@ def main():
         if movement is not None:
             movement.send_to_arduino(m1, m2, delay=False)
 
+    print(f"Reading the ceiling Pi at {CAMERA_URL}", flush=True)
     last = None
     try:
         send(0, 0)
         while True:
-            m1, m2, reason = decide(fetch_nav())
+            nav, problem = fetch_nav()
+            m1, m2, reason = decide(nav)
+            if problem:
+                reason = f"no data from the ceiling Pi ({problem})"
+                m1, m2 = 0, 0
             if (m1, m2, reason) != last:
                 print(f"{m1:5d} {m2:5d}  {reason}", flush=True)
                 last = (m1, m2, reason)
