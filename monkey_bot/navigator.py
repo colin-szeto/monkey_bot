@@ -40,8 +40,9 @@ MAX_AGE_MS = 400         # older pose than this means the robot can't see its ow
 ARRIVE_PX = 30           # stop when within this many pixels of the waypoint
 HEADING_TOL_DEG = 12     # turn in place until within this heading error
 TURN_SPEED = 90          # speed used when turning in place (0-255)
-MAX_SPEED = 110          # cap on driving speed (0-255)
-DRIVE_GAIN = 0.25        # drive speed per pixel of distance
+MIN_DRIVE = 70           # least power used when driving, so the robot moves at all (0-255)
+MAX_SPEED = 160          # cap on driving speed (0-255)
+DRIVE_GAIN = 0.5         # drive speed per pixel of distance
 STEER_GAIN = 0.8         # wheel difference per degree of heading error
 
 
@@ -78,7 +79,7 @@ def decide(nav):
         return -sign * TURN_SPEED, sign * TURN_SPEED, f"turn {heading:+.0f} deg"
 
     # Drive toward the waypoint, steering to reduce the heading error.
-    speed = min(MAX_SPEED, DRIVE_GAIN * distance)
+    speed = min(MAX_SPEED, max(MIN_DRIVE, DRIVE_GAIN * distance))
     steer = STEER_GAIN * heading
     m1 = int(round(speed - steer))
     m2 = int(round(speed + steer))
