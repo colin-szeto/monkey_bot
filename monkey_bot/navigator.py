@@ -35,9 +35,12 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 # --- Settings -------------------------------------------------------------
 CAMERA_URL = os.environ.get("CAMERA_URL", "http://192.168.0.127:8000")
 POLL_S = 0.05            # seconds between polls of the ceiling Pi (20 per second; motor commands are still rate-limited)
-RESEND_S = 0.5           # resend the same motor command this often, to keep it fresh
+ARDUINO_TIMEOUT_S = 1.0  # the Arduino stops the motors if no command arrives in this time
+RESEND_S = 0.3           # resend the same motor command this often, to keep it fresh
 SLOW_MS = 200            # report a ceiling Pi reply slower than this
-REQUEST_TIMEOUT_S = 1.0  # a slow or missing server counts as no data (Wi-Fi can pause briefly)
+REQUEST_TIMEOUT_S = 0.4  # a slow or missing server counts as no data (Wi-Fi can pause briefly)
+# Worst gap between two sends: one resend interval, one slow request, one poll pause.
+assert RESEND_S + REQUEST_TIMEOUT_S + POLL_S < ARDUINO_TIMEOUT_S, "navigator could be silent longer than the Arduino timeout"
 MAX_AGE_MS = 400         # older pose than this means the robot can't see its own position
 ARRIVE_PX = 30           # stop when within this many pixels of the waypoint
 HEADING_TOL_DEG = 12     # turn in place until within this heading error
