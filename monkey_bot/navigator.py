@@ -36,6 +36,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 CAMERA_URL = os.environ.get("CAMERA_URL", "http://192.168.0.127:8000")
 POLL_S = 0.05            # seconds between polls of the ceiling Pi (20 per second; motor commands are still rate-limited)
 RESEND_S = 0.5           # resend the same motor command this often, to keep it fresh
+SLOW_MS = 200            # report a ceiling Pi reply slower than this
 REQUEST_TIMEOUT_S = 1.0  # a slow or missing server counts as no data (Wi-Fi can pause briefly)
 MAX_AGE_MS = 400         # older pose than this means the robot can't see its own position
 ARRIVE_PX = 30           # stop when within this many pixels of the waypoint
@@ -43,9 +44,6 @@ HEADING_TOL_DEG = 12     # turn in place until within this heading error
 TURN_SPEED = 90          # speed used when turning in place (0-255)
 MIN_DRIVE = 70           # least power used when driving, so the robot moves at all (0-255)
 MAX_SPEED = 160          # cap on driving speed (0-255)
-REVERSE_MAX_SPEED = 120  # cap when backing up, a little slower for safety
-REVERSE_ENTER_DEG = 110  # start backing up when the waypoint is more than this far behind
-REVERSE_STAY_DEG = 70    # go back to driving forward only when it is closer than this
 DRIVE_GAIN = 0.5         # drive speed per pixel of distance
 STEER_GAIN = 0.8         # wheel difference per degree of heading error
 
@@ -61,59 +59,39 @@ def fetch_nav():
         return None, f"{type(err).__name__}: {err}"
 
 
-def decide(nav, reversing=False):
-    """Turn the ceiling Pi's answer into (m1, m2, reason, reversing).
+def decide(nav):
+    """Turn the ceiling Pi's answer into (m1, m2, reason).
 
-    m1 is the right wheel, m2 the left. reversing says whether the robot is backing up toward a
-    waypoint that is behind it; it switches with a margin so it doesn't flip back and forth.
+    m1 is the right wheel, m2 the left. The robot only ever drives forward: it turns in place
+    to face the waypoint, then drives.
     """
     if nav is None:
-        return 0, 0, "no data from the ceiling Pi", False
+        return 0, 0, "no data from the ceiling Pi"
     if nav.get("waypoint") is None:
-        return 0, 0, "no waypoint", False
+        return 0, 0, "no waypoint"
     pose = nav.get("pose")
     error = nav.get("error")
     if pose is None or error is None:
-        return 0, 0, "robot marker not seen", False
+        return 0, 0, "robot marker not seen"
     if pose["age_ms"] > MAX_AGE_MS:
-        return 0, 0, f"pose is {pose['age_ms']} ms old", False
+        return 0, 0, f"pose is {pose['age_ms']} ms old"
 
     distance = error["distance_px"]
     heading = error["heading_deg"]
     if distance <= ARRIVE_PX:
-        return 0, 0, f"arrived ({distance:.0f} px)", False
+        return 0, 0, f"arrived ({distance:.0f} px)"
 
-    # Decide whether to drive forward or back up. The waypoint is "behind" when it is more than
-    # about 90 degrees from the front. The margins stop it switching when the waypoint sits near 90.
-    magnitude = abs(heading)
-    if reversing:
-        reversing = magnitude > REVERSE_STAY_DEG
-    else:
-        reversing = magnitude > REVERSE_ENTER_DEG
-
-    if reversing:
-        # Backing up: the rear must face the waypoint, so the error is measured from the rear.
-        err = heading - 180 if heading > 0 else heading + 180
-        direction = "reverse"
-    else:
-        err = heading
-        direction = "drive"
-
-    if abs(err) > HEADING_TOL_DEG:
+    if abs(heading) > HEADING_TOL_DEG:
         # Turn in place. Positive means clockwise: right wheel back, left wheel forward.
-        sign = 1 if err > 0 else -1
-        return -sign * TURN_SPEED, sign * TURN_SPEED, f"turn {err:+.0f} deg", reversing
+        sign = 1 if heading > 0 else -1
+        return -sign * TURN_SPEED, sign * TURN_SPEED, f"turn {heading:+.0f} deg"
 
-    # Move toward the waypoint, steering to reduce the error. Reverse flips the drive direction only;
-    # the steering sign is the same, because it turns the whole robot.
-    cap = REVERSE_MAX_SPEED if reversing else MAX_SPEED
-    speed = min(cap, max(MIN_DRIVE, DRIVE_GAIN * distance))
-    if reversing:
-        speed = -speed
-    steer = STEER_GAIN * err
+    # Drive toward the waypoint, steering to reduce the error.
+    speed = min(MAX_SPEED, max(MIN_DRIVE, DRIVE_GAIN * distance))
+    steer = STEER_GAIN * heading
     m1 = int(round(speed - steer))
     m2 = int(round(speed + steer))
-    return clamp(m1), clamp(m2), f"{direction} {distance:.0f} px, error {err:+.0f} deg", reversing
+    return clamp(m1), clamp(m2), f"drive {distance:.0f} px, heading {heading:+.0f} deg"
 
 
 def clamp(value):
@@ -143,14 +121,18 @@ def main():
 
     print(f"Reading the ceiling Pi at {CAMERA_URL}", flush=True)
     last = None
-    reversing = False
     sent = (0, 0)        # the last motor command actually sent
     sent_at = time.monotonic()
     try:
         send(0, 0)
         while True:
+            started = time.monotonic()
             nav, problem = fetch_nav()
-            m1, m2, reason, reversing = decide(nav, reversing)
+            took_ms = (time.monotonic() - started) * 1000
+            if took_ms > SLOW_MS:
+                # Diagnostic: the loop waits on this request, so a slow reply delays every command.
+                print(f"slow reply from the ceiling Pi: {took_ms:.0f} ms", flush=True)
+            m1, m2, reason = decide(nav)
             if problem:
                 reason = f"no data from the ceiling Pi ({problem})"
                 m1, m2 = 0, 0
