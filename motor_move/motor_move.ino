@@ -6,8 +6,14 @@ const int M1_LPWM = 5;
 const int M2_RPWM = 6;
 const int M2_LPWM = 9;
 
+// If no new command arrives within this time, stop both motors.
+const unsigned long COMMAND_TIMEOUT_MS = 1000;
+unsigned long lastCommandMs = 0;  // when the last command arrived
+bool timedOut = false;            // true once the motors have been stopped for the timeout
+
 void setup() {
   Serial.begin(9600);
+  lastCommandMs = millis();
 
   pinMode(M1_RPWM, OUTPUT);
   pinMode(M1_LPWM, OUTPUT);
@@ -36,10 +42,18 @@ void loop() {
     // Drive motors
     setBTS7960(M1_RPWM, M1_LPWM, m1Val);
     setBTS7960(M2_RPWM, M2_LPWM, m2Val);
+    lastCommandMs = millis();
+    timedOut = false;
 
-    // user feedback via serial monitor
-    Serial.print("M1: "); Serial.print(m1Val);
-    Serial.print(" | M2: "); Serial.println(m2Val);
+    // No per-command feedback: the Pi never reads it, and a full serial buffer
+    // blocks the Arduino and then the Pi's writes.
+  }
+
+  // Safety stop: no new command for COMMAND_TIMEOUT_MS means the controller has gone quiet.
+  if (!timedOut && millis() - lastCommandMs > COMMAND_TIMEOUT_MS) {
+    setBTS7960(M1_RPWM, M1_LPWM, 0);
+    setBTS7960(M2_RPWM, M2_LPWM, 0);
+    timedOut = true;
   }
 }
 
