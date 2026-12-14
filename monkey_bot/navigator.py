@@ -101,6 +101,33 @@ def clamp(value):
     return max(-255, min(255, int(value)))
 
 
+LOG_DIR = os.path.join(HERE, "logs")
+HEARTBEAT_S = 5.0        # write a summary line this often
+LOOP_GAP_MS = 300        # report a gap between control loop passes longer than this
+SEND_GAP_MS = 600        # report a gap between motor commands longer than this
+
+
+class RunLog:
+    """One log file per run in monkey_bot/logs, also echoed to the terminal."""
+
+    def __init__(self):
+        os.makedirs(LOG_DIR, exist_ok=True)
+        stamp = time.strftime("%Y%m%d_%H%M%S")
+        self.path = os.path.join(LOG_DIR, f"navigator_{stamp}.log")
+        self.file = open(self.path, "a", buffering=1)
+
+    def write(self, text, echo=True):
+        line = f"{time.strftime('%H:%M:%S')}.{int(time.time() * 1000) % 1000:03d}  {text}"
+        self.file.write(line + "\n")
+        self.file.flush()
+        os.fsync(self.file.fileno())   # so the lines survive if the Pi freezes or loses power
+        if echo:
+            print(line, flush=True)
+
+    def close(self):
+        self.file.close()
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--live", action="store_true", help="send commands to the motors (default: dry run)")
@@ -108,6 +135,11 @@ def main():
     args = parser.parse_args()
     if args.url:
         globals()["CAMERA_URL"] = args.url
+
+    log = RunLog()
+    mode = "LIVE" if args.live else "DRY RUN"
+    log.write(f"start: mode={mode} url={CAMERA_URL} poll={POLL_S}s resend={RESEND_S}s "
+              f"request_timeout={REQUEST_TIMEOUT_S}s arduino_timeout={ARDUINO_TIMEOUT_S}s file={log.path}")
 
     movement = None
     if args.live:
@@ -118,29 +150,56 @@ def main():
     else:
         print("DRY RUN: commands are printed, nothing is sent. Use --live to drive.", flush=True)
 
+    counts = {"polls": 0, "sends": 0, "slow_replies": 0, "loop_gaps": 0, "send_gaps": 0,
+              "max_fetch_ms": 0.0, "max_loop_gap_ms": 0.0, "max_send_gap_ms": 0.0}
+
     def send(m1, m2):
+        now = time.monotonic()
+        if counts["sends"]:
+            gap = (now - state["last_send"]) * 1000
+            if gap > SEND_GAP_MS:
+                counts["send_gaps"] += 1
+                log.write(f"gap: {gap:.0f} ms since the last motor command")
+            counts["max_send_gap_ms"] = max(counts["max_send_gap_ms"], gap)
+        state["last_send"] = now
+        counts["sends"] += 1
         if movement is not None:
             movement.send_to_arduino(m1, m2, delay=False)
 
-    print(f"Reading the ceiling Pi at {CAMERA_URL}", flush=True)
+    state = {"last_send": time.monotonic()}
     last = None
     sent = (0, 0)        # the last motor command actually sent
     sent_at = time.monotonic()
+    last_pass = time.monotonic()
+    last_beat = time.monotonic()
+    exit_reason = "normal exit"
+    log.write(f"read the ceiling Pi at {CAMERA_URL}")
     try:
         send(0, 0)
+        sent, sent_at = (0, 0), time.monotonic()
         while True:
-            started = time.monotonic()
+            pass_start = time.monotonic()
+            loop_gap = (pass_start - last_pass) * 1000
+            last_pass = pass_start
+            if loop_gap > LOOP_GAP_MS:
+                counts["loop_gaps"] += 1
+                log.write(f"gap: {loop_gap:.0f} ms between control loop passes")
+            counts["max_loop_gap_ms"] = max(counts["max_loop_gap_ms"], loop_gap)
+
             nav, problem = fetch_nav()
-            took_ms = (time.monotonic() - started) * 1000
+            took_ms = (time.monotonic() - pass_start) * 1000
+            counts["polls"] += 1
+            counts["max_fetch_ms"] = max(counts["max_fetch_ms"], took_ms)
             if took_ms > SLOW_MS:
-                # Diagnostic: the loop waits on this request, so a slow reply delays every command.
-                print(f"slow reply from the ceiling Pi: {took_ms:.0f} ms", flush=True)
+                counts["slow_replies"] += 1
+                log.write(f"slow reply from the ceiling Pi: {took_ms:.0f} ms"
+                          + (f" ({problem})" if problem else ""))
             m1, m2, reason = decide(nav)
             if problem:
                 reason = f"no data from the ceiling Pi ({problem})"
                 m1, m2 = 0, 0
             if (m1, m2, reason) != last:
-                print(f"{m1:5d} {m2:5d}  {reason}", flush=True)
+                log.write(f"{m1:5d} {m2:5d}  {reason}")
                 last = (m1, m2, reason)
             # Only send when the command changes, or resend it every RESEND_S seconds.
             # The Arduino keeps running the last command, so this avoids flooding its serial input.
@@ -148,15 +207,33 @@ def main():
             if (m1, m2) != sent or now - sent_at >= RESEND_S:
                 send(m1, m2)
                 sent, sent_at = (m1, m2), now
+            if now - last_beat >= HEARTBEAT_S:
+                last_beat = now
+                log.write(f"status: polls={counts['polls']} sends={counts['sends']} "
+                          f"slow_replies={counts['slow_replies']} loop_gaps={counts['loop_gaps']} "
+                          f"send_gaps={counts['send_gaps']} max_fetch={counts['max_fetch_ms']:.0f}ms "
+                          f"max_loop_gap={counts['max_loop_gap_ms']:.0f}ms "
+                          f"max_send_gap={counts['max_send_gap_ms']:.0f}ms", echo=False)
             time.sleep(POLL_S)
     except KeyboardInterrupt:
+        exit_reason = "Ctrl+C"
         print("\nStopping.", flush=True)
+    except Exception:
+        import traceback
+        exit_reason = "error"
+        log.write("error:\n" + traceback.format_exc())
+        raise
     finally:
         try:
             send(0, 0)
-        finally:
-            if movement is not None:
-                movement.close()
+        except Exception as err:
+            log.write(f"could not send the final stop: {err}")
+        if movement is not None:
+            movement.close()
+        log.write(f"exit: {exit_reason}. polls={counts['polls']} sends={counts['sends']} "
+                  f"max_fetch={counts['max_fetch_ms']:.0f}ms max_loop_gap={counts['max_loop_gap_ms']:.0f}ms "
+                  f"max_send_gap={counts['max_send_gap_ms']:.0f}ms")
+        log.close()
 
 
 if __name__ == "__main__":
